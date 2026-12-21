@@ -134,13 +134,14 @@ case "$platform" in
         ;;
 esac
 
-for dep in zlib dav1d ffmpeg freetype fribidi harfbuzz libass fast_float libplacebo mpv; do
+for dep in zlib dav1d ffmpeg freetype fribidi harfbuzz libass fast_float vulkan-headers libplacebo mpv; do
     fetch_and_extract "$dep"
 done
 
-rm -rf "$src_dir/libplacebo/3rdparty/fast_float"
+rm -rf "$src_dir/libplacebo/3rdparty/fast_float" "$src_dir/libplacebo/3rdparty/Vulkan-Headers"
 mkdir -p "$src_dir/libplacebo/3rdparty"
 cp -R "$src_dir/fast_float" "$src_dir/libplacebo/3rdparty/fast_float"
+cp -R "$src_dir/vulkan-headers" "$src_dir/libplacebo/3rdparty/Vulkan-Headers"
 
 if [[ "$platform" == "macos-arm64" ]]; then
     "$py" - "$src_dir/libplacebo/src/convert.cc" <<'PY'
