@@ -134,9 +134,26 @@ case "$platform" in
         ;;
 esac
 
-for dep in zlib dav1d ffmpeg freetype fribidi harfbuzz libass libplacebo mpv; do
+for dep in zlib dav1d ffmpeg freetype fribidi harfbuzz libass fast_float libplacebo mpv; do
     fetch_and_extract "$dep"
 done
+
+rm -rf "$src_dir/libplacebo/3rdparty/fast_float"
+mkdir -p "$src_dir/libplacebo/3rdparty"
+cp -R "$src_dir/fast_float" "$src_dir/libplacebo/3rdparty/fast_float"
+
+if [[ "$platform" == "macos-arm64" ]]; then
+    "$py" - "$src_dir/libplacebo/src/convert.cc" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+old = "constexpr bool has_std_to_chars = has_std_to_chars_impl<T>::value;"
+new = "constexpr bool has_std_to_chars = !std::is_floating_point_v<T> && has_std_to_chars_impl<T>::value;"
+if old not in src:
+    sys.exit("Could not patch libplacebo convert.cc for macOS 11 deployment target")
+open(path, "w", encoding="utf-8").write(src.replace(old, new, 1))
+PY
+fi
 
 echo "==> Building zlib"
 if [[ "$platform" == "windows-x64" ]]; then
@@ -268,7 +285,7 @@ echo "==> Building ffmpeg (LGPLv2.1+)"
         --enable-filter=dynaudnorm,aformat,aresample,anull,abuffer,abuffersink,format,scale,null,buffer,buffersink,volume \
         "${ffmpeg_extra_flags[@]}"
 
-    if grep -q "CONFIG_GPL=yes" ffbuild/config.mak; then
+    if grep -Eq '^CONFIG_GPL=yes$' ffbuild/config.mak; then
         echo "::error::FFmpeg unexpectedly enabled GPL!" >&2
         exit 1
     fi
@@ -380,8 +397,7 @@ case "$platform" in
             -Dcuda-hwaccel=disabled
             -Dcuda-interop=disabled
             -Diconv=disabled
-            "-Dc_link_args=['-static-libgcc','-Wl,-Bstatic,-lwinpthread,-Bdynamic']"
-            "-Dcpp_link_args=['-static-libgcc','-static-libstdc++','-Wl,-Bstatic,-lwinpthread,-Bdynamic']"
+            "-Dc_link_args=['-static-libgcc','-static-libstdc++','-Wl,-Bstatic,-lwinpthread,-Bdynamic']"
         )
         ;;
 esac
@@ -440,7 +456,7 @@ meson setup "$build_dir/mpv" "$src_dir/mpv" \
     -Dplain-gl=disabled \
     "${mpv_platform_args[@]}"
 
-if grep -q "HAVE_GPL 1" "$build_dir/mpv/config.h"; then
+if grep -Eq '^#define[[:space:]]+HAVE_GPL[[:space:]]+1$' "$build_dir/mpv/config.h"; then
     echo "::error::mpv unexpectedly enabled GPL!" >&2
     exit 1
 fi

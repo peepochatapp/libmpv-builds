@@ -65,9 +65,9 @@ jobs:
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install meson ninja pkg-config
+          brew install ninja pkg-config
           python3 -m venv "$RUNNER_TEMP/pyvenv"
-          "$RUNNER_TEMP/pyvenv/bin/pip" install --quiet jinja2
+          "$RUNNER_TEMP/pyvenv/bin/pip" install --quiet meson jinja2
           echo "$RUNNER_TEMP/pyvenv/bin" >> "$GITHUB_PATH"
 
       - name: Setup MSYS2
@@ -118,7 +118,8 @@ jobs:
           cp LICENSE.LGPL-2.1 "$GITHUB_WORKSPACE/libmpv-out/LICENSE.LGPL-2.1"
           cp manifest.json "$GITHUB_WORKSPACE/libmpv-out/manifest.json"
           if [[ "$PLATFORM" == windows-* ]]; then
-            python3 - "$GITHUB_WORKSPACE/libmpv-out" "$GITHUB_WORKSPACE/libmpv-dist/libmpv-$PLATFORM.zip" <<'PY'
+            py="$(command -v python3 || command -v python)"
+            "$py" - "$GITHUB_WORKSPACE/libmpv-out" "$GITHUB_WORKSPACE/libmpv-dist/libmpv-$PLATFORM.zip" <<'PY'
           import os, sys, zipfile
           src, dst = sys.argv[1], sys.argv[2]
           with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
