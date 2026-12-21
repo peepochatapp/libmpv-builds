@@ -143,25 +143,24 @@ mkdir -p "$src_dir/libplacebo/3rdparty"
 cp -R "$src_dir/fast_float" "$src_dir/libplacebo/3rdparty/fast_float"
 cp -R "$src_dir/vulkan-headers" "$src_dir/libplacebo/3rdparty/Vulkan-Headers"
 
-if [[ "$platform" == "macos-arm64" || "$platform" == "windows-x64" ]]; then
-    "$py" - "$src_dir/libplacebo/src/convert.cc" "$platform" <<'PY'
+# Avoid C++ stdlib runtime dependencies (std::to_chars/std::from_chars for floats)
+# in static libplacebo.a, since libmpv is linked with the C driver.
+"$py" - "$src_dir/libplacebo/src/convert.cc" <<'PY'
 import sys
-path, platform = sys.argv[1], sys.argv[2]
+path = sys.argv[1]
 src = open(path, encoding="utf-8").read()
 old_to = "constexpr bool has_std_to_chars = has_std_to_chars_impl<T>::value;"
 new_to = "constexpr bool has_std_to_chars = !std::is_floating_point_v<T> && has_std_to_chars_impl<T>::value;"
 if old_to not in src:
     sys.exit("Could not patch has_std_to_chars in libplacebo convert.cc")
 src = src.replace(old_to, new_to, 1)
-if platform == "windows-x64":
-    old_from = "constexpr bool has_std_from_chars = has_std_from_chars_impl<T>::value;"
-    new_from = "constexpr bool has_std_from_chars = !std::is_floating_point_v<T> && has_std_from_chars_impl<T>::value;"
-    if old_from not in src:
-        sys.exit("Could not patch has_std_from_chars in libplacebo convert.cc")
-    src = src.replace(old_from, new_from, 1)
+old_from = "constexpr bool has_std_from_chars = has_std_from_chars_impl<T>::value;"
+new_from = "constexpr bool has_std_from_chars = !std::is_floating_point_v<T> && has_std_from_chars_impl<T>::value;"
+if old_from not in src:
+    sys.exit("Could not patch has_std_from_chars in libplacebo convert.cc")
+src = src.replace(old_from, new_from, 1)
 open(path, "w", encoding="utf-8").write(src)
 PY
-fi
 
 echo "==> Building zlib"
 if [[ "$platform" == "windows-x64" ]]; then
@@ -343,6 +342,8 @@ meson_build_static libass \
     -Drequire-system-font-provider=false
 
 meson_build_static libplacebo \
+    -Dcpp_eh=none \
+    -Dcpp_rtti=false \
     -Dvulkan=disabled \
     -Dopengl=disabled \
     -Dd3d11=disabled \
@@ -496,6 +497,13 @@ case "$platform" in
                 exit 1
             fi
         done <<< "$needed"
+
+        unresolved="$(ldd -r "$target" 2>&1 | grep 'undefined symbol:' || true)"
+        if [[ -n "$unresolved" ]]; then
+            echo "::error::Unresolved dynamic symbols in libmpv.so.2:" >&2
+            echo "$unresolved" >&2
+            exit 1
+        fi
 
         for sym in mpv_client_api_version mpv_create mpv_initialize mpv_render_context_create mpv_stream_cb_add_ro; do
             if ! nm -D --defined-only "$target" | grep -qw "$sym"; then
