@@ -143,16 +143,23 @@ mkdir -p "$src_dir/libplacebo/3rdparty"
 cp -R "$src_dir/fast_float" "$src_dir/libplacebo/3rdparty/fast_float"
 cp -R "$src_dir/vulkan-headers" "$src_dir/libplacebo/3rdparty/Vulkan-Headers"
 
-if [[ "$platform" == "macos-arm64" ]]; then
-    "$py" - "$src_dir/libplacebo/src/convert.cc" <<'PY'
+if [[ "$platform" == "macos-arm64" || "$platform" == "windows-x64" ]]; then
+    "$py" - "$src_dir/libplacebo/src/convert.cc" "$platform" <<'PY'
 import sys
-path = sys.argv[1]
+path, platform = sys.argv[1], sys.argv[2]
 src = open(path, encoding="utf-8").read()
-old = "constexpr bool has_std_to_chars = has_std_to_chars_impl<T>::value;"
-new = "constexpr bool has_std_to_chars = !std::is_floating_point_v<T> && has_std_to_chars_impl<T>::value;"
-if old not in src:
-    sys.exit("Could not patch libplacebo convert.cc for macOS 11 deployment target")
-open(path, "w", encoding="utf-8").write(src.replace(old, new, 1))
+old_to = "constexpr bool has_std_to_chars = has_std_to_chars_impl<T>::value;"
+new_to = "constexpr bool has_std_to_chars = !std::is_floating_point_v<T> && has_std_to_chars_impl<T>::value;"
+if old_to not in src:
+    sys.exit("Could not patch has_std_to_chars in libplacebo convert.cc")
+src = src.replace(old_to, new_to, 1)
+if platform == "windows-x64":
+    old_from = "constexpr bool has_std_from_chars = has_std_from_chars_impl<T>::value;"
+    new_from = "constexpr bool has_std_from_chars = !std::is_floating_point_v<T> && has_std_from_chars_impl<T>::value;"
+    if old_from not in src:
+        sys.exit("Could not patch has_std_from_chars in libplacebo convert.cc")
+    src = src.replace(old_from, new_from, 1)
+open(path, "w", encoding="utf-8").write(src)
 PY
 fi
 
@@ -545,7 +552,7 @@ case "$platform" in
         echo "PE imported DLLs:"
         imports="$(objdump -p "$target" | awk '/DLL Name:/ { print $3 }')"
         echo "$imports"
-        allowed='^(KERNEL32|USER32|GDI32|ADVAPI32|OLE32|OLEAUT32|SHELL32|SHLWAPI|SHCORE|PATHCCH|DWMAPI|IMM32|UXTHEME|VERSION|WINMM|BCRYPT|WS2_32|AVRT|D3D11|DXVA2|DXGI|MFPLAT|NTDLL|UCRTBASE|MSVCRT|POWRPROF|CFGMGR32|MMDEVAPI|RPCRT4|CRYPT32|SECUR32|api-ms-win-.*)\.dll$'
+        allowed='^(KERNEL32|USER32|GDI32|ADVAPI32|OLE32|OLEAUT32|SHELL32|SHLWAPI|SHCORE|PATHCCH|DWMAPI|IMM32|UXTHEME|VERSION|WINMM|BCRYPT|WS2_32|AVRT|D3D11|DXVA2|DXGI|MFPLAT|NTDLL|UCRTBASE|MSVCRT|POWRPROF|CFGMGR32|MMDEVAPI|RPCRT4|CRYPT32|SECUR32|PROPSYS|KSUSER|COMCTL32|COMDLG32|api-ms-win-.*)\.dll$'
         while IFS= read -r dll; do
             [[ -z "$dll" ]] && continue
             if ! grep -Eiq "$allowed" <<< "$dll"; then
