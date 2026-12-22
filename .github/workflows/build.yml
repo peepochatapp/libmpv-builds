@@ -118,7 +118,17 @@ jobs:
           cp LICENSE.LGPL-2.1 "$GITHUB_WORKSPACE/libmpv-out/LICENSE.LGPL-2.1"
           cp manifest.json "$GITHUB_WORKSPACE/libmpv-out/manifest.json"
           if [[ "$PLATFORM" == windows-* ]]; then
-            py="$(command -v python3 || command -v python)"
+            py=""
+            for cand in python python3; do
+              if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import zipfile" >/dev/null 2>&1; then
+                py="$cand"
+                break
+              fi
+            done
+            if [[ -z "$py" ]]; then
+              echo "::error::Could not find a working Python interpreter to package zip archive" >&2
+              exit 1
+            fi
             "$py" - "$GITHUB_WORKSPACE/libmpv-out" "$GITHUB_WORKSPACE/libmpv-dist/libmpv-$PLATFORM.zip" <<'PY'
           import os, sys, zipfile
           src, dst = sys.argv[1], sys.argv[2]

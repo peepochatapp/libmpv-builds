@@ -162,6 +162,20 @@ src = src.replace(old_from, new_from, 1)
 open(path, "w", encoding="utf-8").write(src)
 PY
 
+if [[ "$platform" == "windows-x64" ]]; then
+    # Prevent libass from auto-linking MSYS2's dynamic libiconv-2.dll.
+    "$py" - "$src_dir/libass/meson.build" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+old = "iconv_dep = dependency('iconv', required: false)"
+new = "iconv_dep = dependency('', required: false)"
+if old not in src:
+    sys.exit("Could not disable iconv in libass meson.build")
+open(path, "w", encoding="utf-8").write(src.replace(old, new, 1))
+PY
+fi
+
 echo "==> Building zlib"
 if [[ "$platform" == "windows-x64" ]]; then
     (
