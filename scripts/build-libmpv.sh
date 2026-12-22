@@ -81,7 +81,7 @@ fetch_and_extract() {
 
     if [[ ! -f "$archive" ]]; then
         echo "==> Downloading $name ($url)"
-        curl --fail --location --retry 3 --retry-delay 2 --silent --show-error \
+        curl --fail --location --retry 5 --retry-delay 5 --retry-all-errors --silent --show-error \
             --output "$archive.partial" "$url"
         mv "$archive.partial" "$archive"
     fi
@@ -505,8 +505,9 @@ case "$platform" in
             exit 1
         fi
 
+        exports="$(nm -D --defined-only "$target")"
         for sym in mpv_client_api_version mpv_create mpv_initialize mpv_render_context_create mpv_stream_cb_add_ro; do
-            if ! nm -D --defined-only "$target" | grep -qw "$sym"; then
+            if ! grep -qw "$sym" <<< "$exports"; then
                 echo "::error::Missing required symbol in libmpv.so.2: $sym" >&2
                 exit 1
             fi
@@ -539,8 +540,9 @@ case "$platform" in
             fi
         done <<< "$deps"
 
+        exports="$(nm -gU "$target")"
         for sym in _mpv_client_api_version _mpv_create _mpv_initialize _mpv_render_context_create _mpv_stream_cb_add_ro; do
-            if ! nm -gU "$target" | grep -qw "$sym"; then
+            if ! grep -qw "$sym" <<< "$exports"; then
                 echo "::error::Missing required symbol in libmpv.2.dylib: $sym" >&2
                 exit 1
             fi
