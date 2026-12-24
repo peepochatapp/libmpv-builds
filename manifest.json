@@ -1,5 +1,5 @@
 {
-  "release_tag": "v0.41.0-2",
+  "release_tag": "v0.41.0-3",
   "sources": [
     {
       "name": "zlib",
@@ -32,6 +32,14 @@
       "homepage": "https://github.com/intel/libva",
       "url": "https://github.com/intel/libva/releases/download/2.20.0/libva-2.20.0.tar.bz2",
       "sha256": "f72bdb4f48dfe71ad01f1cbefe069672a2c949a6abd51cf3c4d4784210badc49"
+    },
+    {
+      "name": "pipewire",
+      "version": "1.0.5",
+      "license": "MIT",
+      "homepage": "https://pipewire.org",
+      "url": "https://github.com/PipeWire/pipewire/archive/refs/tags/1.0.5.tar.gz",
+      "sha256": "c5a5de26d684a1a84060ad7b6131654fb2835e03fccad85059be92f8e3ffe993"
     },
     {
       "name": "ffmpeg",
