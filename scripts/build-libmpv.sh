@@ -282,7 +282,6 @@ echo "==> Building ffmpeg (LGPLv2.1+)"
                 --enable-hwaccel=h264_videotoolbox
                 --enable-hwaccel=hevc_videotoolbox
                 --enable-hwaccel=vp9_videotoolbox
-                --enable-hwaccel=av1_videotoolbox
                 "--extra-cflags=$CFLAGS"
                 "--extra-ldflags=$LDFLAGS"
             )
