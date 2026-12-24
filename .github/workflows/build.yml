@@ -112,6 +112,18 @@ jobs:
             --out-dir "$GITHUB_WORKSPACE/libmpv-out" \
             --work-dir "$RUNNER_TEMP/libmpv-work"
 
+      - name: Play a captioned clip through the built library
+        run: |
+          case "$PLATFORM" in
+            windows-*) library="libmpv-2.dll"; python="python" ;;
+            macos-*) library="libmpv.2.dylib"; python="python3" ;;
+            linux-*) library="libmpv.so.2"; python="python3" ;;
+          esac
+          "$python" tests/smoke.py "libmpv-out/$library" --log-file "$RUNNER_TEMP/mpv.log" || {
+            cat "$RUNNER_TEMP/mpv.log"
+            exit 1
+          }
+
       - name: Package platform archive
         run: |
           mkdir -p "$GITHUB_WORKSPACE/libmpv-dist"

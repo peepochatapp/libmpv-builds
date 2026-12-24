@@ -11,7 +11,7 @@ This repository builds and hosts the prebuilt `libmpv` shared libraries bundled 
 
 Peepochat Desktop is MIT licensed, so it loads `libmpv` dynamically at runtime for the built-in stream player. Keeping the builds here lets Peepochat ship video playback out of the box without requiring users to go out of their way and install mpv themselves.
 
-Each build is stripped down to what Peepochat actually needs: MPEG-TS/fMP4 demuxing, H.264/HEVC/AV1/AAC decoding, hardware decoding where available, loudness normalization, and native audio output. All media dependencies are statically linked into a single self-contained library per platform.
+Each build is stripped down to what Peepochat actually needs: MPEG-TS/fMP4 demuxing, H.264/HEVC/AV1/AAC decoding, hardware decoding where available, embedded closed captions, loudness normalization, and native audio output. All media dependencies are statically linked into a single self-contained library per platform. On Linux, VA-API and NVDEC are opened at runtime when the system provides them, so neither is required to load the library.
 
 ## Supported platforms.
 
