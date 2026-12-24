@@ -134,9 +134,17 @@ case "$platform" in
         ;;
 esac
 
-for dep in zlib dav1d ffmpeg freetype fribidi harfbuzz libass fast_float vulkan-headers libplacebo mpv; do
+deps=(zlib dav1d ffmpeg freetype fribidi harfbuzz libass fast_float vulkan-headers libplacebo mpv)
+if [[ "$platform" == "linux-x86_64" ]]; then
+    deps+=(nv-codec-headers libva)
+fi
+for dep in "${deps[@]}"; do
     fetch_and_extract "$dep"
 done
+
+if [[ -n "$save_sources_dir" ]]; then
+    cp "$repo_root/shims/libva-dlopen.c" "$save_sources_dir/"
+fi
 
 rm -rf "$src_dir/libplacebo/3rdparty/fast_float" "$src_dir/libplacebo/3rdparty/Vulkan-Headers"
 mkdir -p "$src_dir/libplacebo/3rdparty"
@@ -228,6 +236,38 @@ meson_build_static dav1d \
     -Denable_tests=false \
     -Denable_docs=false
 
+if [[ "$platform" == "linux-x86_64" ]]; then
+    echo "==> Installing NVDEC headers"
+    make -C "$src_dir/nv-codec-headers" PREFIX="$prefix" install
+
+    # Only libva's headers are used. The shim opens the system libva at runtime,
+    # so libmpv gains no dependency on it. Headers newer than VA-API 1.20 make
+    # FFmpeg call vaMapBuffer2, which older distributions do not provide.
+    echo "==> Building VA-API loader shim"
+    mkdir -p "$prefix/include/va"
+    cp "$src_dir"/libva/va/*.h "$src_dir/libva/va/drm/va_drm.h" "$prefix/include/va/"
+    # shellcheck disable=SC2086
+    "${CC:-cc}" $CFLAGS -Wall -Wextra -Werror -fvisibility=hidden -I"$prefix/include" \
+        -c "$repo_root/shims/libva-dlopen.c" -o "$build_dir/libva-dlopen.o"
+    rm -f "$prefix/lib/libva-dlopen.a"
+    ar rcs "$prefix/lib/libva-dlopen.a" "$build_dir/libva-dlopen.o"
+    va_api_ver="$(awk '/#define VA_(MAJOR|MINOR|MICRO)_VERSION +[0-9]/ { v = v sep $3; sep = "." } END { print v }' \
+        "$prefix/include/va/va_version.h")"
+    for name in libva libva-drm; do
+        cat > "$prefix/lib/pkgconfig/$name.pc" <<EOF
+prefix=$prefix
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: $name
+Description: Runtime loader for the system $name
+Version: $va_api_ver
+Libs: -L\${libdir} -lva-dlopen -ldl -lpthread
+Cflags: -I\${includedir}
+EOF
+    done
+fi
+
 echo "==> Building ffmpeg (LGPLv2.1+)"
 (
     mkdir -p "$build_dir/ffmpeg"
@@ -269,6 +309,17 @@ echo "==> Building ffmpeg (LGPLv2.1+)"
             ;;
         linux-x86_64)
             ffmpeg_extra_flags+=(
+                --enable-ffnvcodec
+                --enable-nvdec
+                --enable-vaapi
+                --enable-hwaccel=h264_nvdec
+                --enable-hwaccel=hevc_nvdec
+                --enable-hwaccel=vp9_nvdec
+                --enable-hwaccel=av1_nvdec
+                --enable-hwaccel=h264_vaapi
+                --enable-hwaccel=hevc_vaapi
+                --enable-hwaccel=vp9_vaapi
+                --enable-hwaccel=av1_vaapi
                 "--extra-cflags=$CFLAGS"
             )
             ;;
@@ -299,7 +350,7 @@ echo "==> Building ffmpeg (LGPLv2.1+)"
         --enable-zlib \
         --enable-libdav1d \
         --enable-demuxer=mpegts,mov,matroska,flv,aac,mp3,ogg,wav,hls \
-        --enable-decoder=h264,hevc,av1,libdav1d,vp8,vp9,aac,aac_latm,opus,mp3,vorbis,flac,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8 \
+        --enable-decoder=h264,hevc,av1,libdav1d,vp8,vp9,aac,aac_latm,opus,mp3,vorbis,flac,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,ccaption \
         --enable-parser=h264,hevc,av1,aac,aac_latm,opus,mpegaudio,vp8,vp9,vorbis,flac \
         --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,av1_frame_split,av1_metadata,extract_extradata \
         --enable-protocol=file,pipe,data \
@@ -310,6 +361,20 @@ echo "==> Building ffmpeg (LGPLv2.1+)"
         echo "::error::FFmpeg unexpectedly enabled GPL!" >&2
         exit 1
     fi
+
+    # configure silently drops components whose dependencies are missing.
+    required_components=(CCAPTION_DECODER)
+    for flag in "${ffmpeg_extra_flags[@]}"; do
+        if [[ "$flag" == --enable-hwaccel=* ]]; then
+            required_components+=("$(tr '[:lower:]' '[:upper:]' <<< "${flag#--enable-hwaccel=}")_HWACCEL")
+        fi
+    done
+    for component in "${required_components[@]}"; do
+        if ! grep -q "^#define CONFIG_$component 1$" config_components.h; then
+            echo "::error::FFmpeg was configured without $component" >&2
+            exit 1
+        fi
+    done
 
     make -j"$jobs"
     make install
@@ -384,6 +449,8 @@ case "$platform" in
             -Djack=disabled
             -Doss-audio=disabled
             -Dsndio=disabled
+            # These only add zero-copy GPU output. Without them mpv opens VA-API and
+            # NVDEC through FFmpeg for the copying decoders the render API needs.
             -Dvaapi=disabled
             -Dvaapi-drm=disabled
             -Dvaapi-wayland=disabled
@@ -520,6 +587,10 @@ case "$platform" in
         fi
 
         exports="$(nm -D --defined-only "$target")"
+        if grep -Eq ' va[A-Z]' <<< "$exports"; then
+            echo "::error::libmpv.so.2 exports libva symbols, which would shadow the system libva" >&2
+            exit 1
+        fi
         for sym in mpv_client_api_version mpv_create mpv_initialize mpv_render_context_create mpv_stream_cb_add_ro; do
             if ! grep -qw "$sym" <<< "$exports"; then
                 echo "::error::Missing required symbol in libmpv.so.2: $sym" >&2
