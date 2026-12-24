@@ -184,6 +184,20 @@ open(path, "w", encoding="utf-8").write(src.replace(old, new, 1))
 PY
 fi
 
+if [[ "$platform" == "macos-arm64" ]]; then
+    # mpv only compiles utils-mac.c with cocoa enabled, but the CoreAudio output needs it too.
+    "$py" - "$src_dir/mpv/meson.build" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+old = "sources += files('audio/out/ao_coreaudio.c',"
+new = "sources += files('osdep/utils-mac.c', 'audio/out/ao_coreaudio.c',"
+if old not in src:
+    sys.exit("Could not add utils-mac.c to the CoreAudio sources in mpv meson.build")
+open(path, "w", encoding="utf-8").write(src.replace(old, new, 1))
+PY
+fi
+
 echo "==> Building zlib"
 if [[ "$platform" == "windows-x64" ]]; then
     (
@@ -623,6 +637,13 @@ case "$platform" in
                 exit 1
             fi
         done <<< "$deps"
+
+        unresolved="$(nm -m -u "$target" | grep 'dynamically looked up' || true)"
+        if [[ -n "$unresolved" ]]; then
+            echo "::error::Unresolved dynamic symbols in libmpv.2.dylib:" >&2
+            echo "$unresolved" >&2
+            exit 1
+        fi
 
         exports="$(nm -gU "$target")"
         for sym in _mpv_client_api_version _mpv_create _mpv_initialize _mpv_render_context_create _mpv_stream_cb_add_ro; do
