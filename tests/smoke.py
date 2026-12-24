@@ -13,6 +13,7 @@ from pathlib import Path
 
 EVENT_NONE, EVENT_END_FILE = 0, 7
 END_FILE_REASON_ERROR = 4
+ERROR_AO_INIT_FAILED = -14
 PARAM_API_TYPE, PARAM_BLOCK, PARAM_SW_SIZE, PARAM_SW_FORMAT, PARAM_SW_STRIDE, PARAM_SW_POINTER = 1, 12, 17, 18, 19, 20
 UPDATE_FRAME = 1
 
@@ -20,12 +21,11 @@ OPTIONS = {
     "vo": "libmpv",
     "config": "no",
     "terminal": "no",
-    "ao": "null",
     "idle": "yes",
     "vd-lavc-threads": "0",
     "cache": "yes",
     "video-sync": "audio",
-    "video-timing-offset": "0",
+    "video-timing-offset": "0.05",
     "framedrop": "vo",
     "sws-scaler": "fast-bilinear",
     "sid": "no",
@@ -79,7 +79,7 @@ def render_params(*pairs):
     return array
 
 
-def play(lib, clip, hwdec, size, timeout, log_file):
+def play(lib, clip, hwdec, size, timeout, log_file, audio):
     def check(code, action):
         if code < 0:
             sys.exit(f"{action} failed: {lib.mpv_error_string(code).decode()}")
@@ -96,6 +96,8 @@ def play(lib, clip, hwdec, size, timeout, log_file):
     if not mpv:
         sys.exit("mpv_create returned null")
     options = {**OPTIONS, "hwdec": hwdec}
+    if not audio:
+        options["ao"] = "null"
     if log_file:
         options["log-file"] = str(log_file)
     for name, value in options.items():
@@ -109,7 +111,7 @@ def play(lib, clip, hwdec, size, timeout, log_file):
     )
     width, height = size
     pixels = c.create_string_buffer(width * height * 4)
-    dimensions, stride, block = (c.c_int * 2)(width, height), c.c_size_t(width * 4), c.c_int(0)
+    dimensions, stride, block = (c.c_int * 2)(width, height), c.c_size_t(width * 4), c.c_int(1)
     frame = render_params(
         (PARAM_SW_SIZE, dimensions),
         (PARAM_SW_FORMAT, c.c_char_p(b"bgr0")),
@@ -121,7 +123,7 @@ def play(lib, clip, hwdec, size, timeout, log_file):
     command = (c.c_char_p * 3)(b"loadfile", os.fsencode(clip), None)
     check(lib.mpv_command(mpv, command), "loadfile")
 
-    frames, decoders, captions, finished = 0, [], [], False
+    frames, decoders, captions, outputs, finished = 0, [], [], [], False
     images = set()
     caption_track = None
     deadline = time.monotonic() + timeout
@@ -129,7 +131,8 @@ def play(lib, clip, hwdec, size, timeout, log_file):
         while (event := lib.mpv_wait_event(mpv, 0.005).contents).id != EVENT_NONE:
             if event.id == EVENT_END_FILE:
                 end = c.cast(event.data, c.POINTER(EndFile)).contents
-                if end.reason == END_FILE_REASON_ERROR:
+                # Without a usable audio output mpv plays the video to its end, then reports this.
+                if end.reason == END_FILE_REASON_ERROR and end.error != ERROR_AO_INIT_FAILED:
                     check(end.error, "playback")
                 finished = True
         if caption_track is None:
@@ -143,7 +146,7 @@ def play(lib, clip, hwdec, size, timeout, log_file):
             lib.mpv_render_context_report_swap(context)
             frames += 1
             images.add(hash(pixels.raw))
-        for seen, name in ((decoders, "hwdec-current"), (captions, "sub-text")):
+        for seen, name in ((decoders, "hwdec-current"), (captions, "sub-text"), (outputs, "current-ao")):
             value = get(name)
             if value and value not in seen:
                 seen.append(value)
@@ -151,7 +154,7 @@ def play(lib, clip, hwdec, size, timeout, log_file):
     lib.mpv_terminate_destroy(mpv)
     if not finished:
         sys.exit(f"playback did not finish within {timeout}s ({frames} frames)")
-    return frames, len(images), decoders, captions
+    return frames, len(images), decoders, captions, outputs
 
 
 def main():
@@ -163,21 +166,26 @@ def main():
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--caption", default="HELLO CHAT", help="caption text to require, empty for none")
     parser.add_argument("--expect-decoder", help="required hwdec-current value, 'no' for software")
+    parser.add_argument("--audio", action="store_true", help="use the system's audio output instead of none")
+    parser.add_argument("--expect-audio", help="audio output mpv must use, 'none' if it must find none")
     parser.add_argument("--log-file", type=Path)
     args = parser.parse_args()
 
     size = tuple(int(part) for part in args.size.split("x"))
     lib = load(args.library.resolve())
-    frames, images, decoders, captions = play(
-        lib, args.clip.resolve(), args.hwdec, size, args.timeout, args.log_file
+    audio = args.audio or args.expect_audio is not None
+    frames, images, decoders, captions, outputs = play(
+        lib, args.clip.resolve(), args.hwdec, size, args.timeout, args.log_file, audio
     )
-    print(f"frames={frames} distinct={images} hwdec-current={decoders} captions={captions}")
+    print(f"frames={frames} distinct={images} hwdec-current={decoders} captions={captions} audio={outputs}")
     if frames == 0:
         sys.exit("no frame was rendered")
     if args.caption and not any(args.caption in text for text in captions):
         sys.exit(f"caption {args.caption!r} was not decoded")
     if args.expect_decoder and decoders[-1:] != [args.expect_decoder]:
         sys.exit(f"expected decoder {args.expect_decoder}, mpv used {decoders}")
+    if args.expect_audio and (outputs[-1:] or ["none"]) != [args.expect_audio]:
+        sys.exit(f"expected audio output {args.expect_audio}, mpv used {outputs}")
 
 
 if __name__ == "__main__":

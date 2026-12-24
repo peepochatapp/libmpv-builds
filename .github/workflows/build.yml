@@ -124,6 +124,21 @@ jobs:
             exit 1
           }
 
+      - name: Play audio without a sound server or its libraries
+        if: runner.os == 'Linux'
+        run: |
+          # Renaming the libraries inside a copy makes every load of them fail.
+          sed -e 's/libpulse\.so\.0/libpulsX.so.0/' \
+            -e 's/libpipewire-0\.3\.so\.0/libpipewirX-0.3.so.0/' \
+            libmpv-out/libmpv.so.2 > "$RUNNER_TEMP/libmpv-absent.so"
+          for library in libmpv-out/libmpv.so.2 "$RUNNER_TEMP/libmpv-absent.so"; do
+            python3 tests/smoke.py "$library" tests/audio.ts --caption "" \
+              --expect-audio none --log-file "$RUNNER_TEMP/mpv-audio.log" || {
+              cat "$RUNNER_TEMP/mpv-audio.log"
+              exit 1
+            }
+          done
+
       - name: Package platform archive
         run: |
           mkdir -p "$GITHUB_WORKSPACE/libmpv-dist"
