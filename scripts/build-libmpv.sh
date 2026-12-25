@@ -136,14 +136,14 @@ esac
 
 deps=(zlib dav1d ffmpeg freetype fribidi harfbuzz libass fast_float vulkan-headers libplacebo mpv)
 if [[ "$platform" == "linux-x86_64" ]]; then
-    deps+=(nv-codec-headers libva)
+    deps+=(nv-codec-headers libva pipewire)
 fi
 for dep in "${deps[@]}"; do
     fetch_and_extract "$dep"
 done
 
 if [[ -n "$save_sources_dir" ]]; then
-    cp "$repo_root/shims/libva-dlopen.c" "$save_sources_dir/"
+    cp "$repo_root"/shims/*.c "$save_sources_dir/"
 fi
 
 rm -rf "$src_dir/libplacebo/3rdparty/fast_float" "$src_dir/libplacebo/3rdparty/Vulkan-Headers"
@@ -280,6 +280,40 @@ Libs: -L\${libdir} -lva-dlopen -ldl -lpthread
 Cflags: -I\${includedir}
 EOF
     done
+
+    # Only the headers of libpulse and PipeWire are used, as with libva. PipeWire's
+    # are pinned to the version Ubuntu 24.04 ships so that no newer function is needed.
+    echo "==> Building PulseAudio and PipeWire loader shim"
+    pipewire_ver="$(manifest_field pipewire version)"
+    IFS=. read -r pipewire_major pipewire_minor pipewire_micro <<< "$pipewire_ver"
+    cp -R "$src_dir/pipewire/spa/include/spa" "$prefix/include/"
+    mkdir -p "$prefix/include/pipewire"
+    cp -R "$src_dir"/pipewire/src/pipewire/{*.h,extensions} "$prefix/include/pipewire/"
+    sed -e "s/@PIPEWIRE_VERSION_MAJOR@/$pipewire_major/" \
+        -e "s/@PIPEWIRE_VERSION_MINOR@/$pipewire_minor/" \
+        -e "s/@PIPEWIRE_VERSION_MICRO@/$pipewire_micro/" \
+        -e "s/@PIPEWIRE_API_VERSION@/0.3/" \
+        "$src_dir/pipewire/src/pipewire/version.h.in" > "$prefix/include/pipewire/version.h"
+    # shellcheck disable=SC2086
+    "${CC:-cc}" $CFLAGS -Wall -Wextra -Werror -fvisibility=hidden -isystem "$prefix/include" \
+        -c "$repo_root/shims/audio-dlopen.c" -o "$build_dir/audio-dlopen.o"
+    rm -f "$prefix/lib/libaudio-dlopen.a"
+    ar rcs "$prefix/lib/libaudio-dlopen.a" "$build_dir/audio-dlopen.o"
+    pulse_ver="$(awk -F'"' '/#define pa_get_headers_version/ { print $2 }' /usr/include/pulse/version.h)"
+    while read -r name version; do
+        cat > "$prefix/lib/pkgconfig/$name.pc" <<EOF
+prefix=$prefix
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: $name
+Description: Runtime loader for the system $name
+Version: $version
+Libs: -L\${libdir} -laudio-dlopen -ldl -lpthread
+Cflags: -I\${includedir} -D_REENTRANT
+EOF
+    done <<< "libpulse $pulse_ver
+libpipewire-0.3 $pipewire_ver"
 fi
 
 echo "==> Building ffmpeg (LGPLv2.1+)"
@@ -458,7 +492,7 @@ case "$platform" in
         mpv_platform_args+=(
             -Dalsa=enabled
             -Dpulse=enabled
-            -Dpipewire=disabled
+            -Dpipewire=enabled
             -Djack=disabled
             -Doss-audio=disabled
             -Dsndio=disabled
@@ -583,7 +617,7 @@ case "$platform" in
         echo "ELF NEEDED entries:"
         needed="$(readelf -d "$target" | awk '/\(NEEDED\)/ { gsub(/\[|\]/, "", $5); print $5 }')"
         echo "$needed"
-        allowed='^(libc|libm|libpthread|libdl|librt|libgcc_s|libstdc\+\+|libasound|libpulse|ld-linux-x86-64)\.so(\.[0-9]+)*$'
+        allowed='^(libc|libm|libpthread|libdl|librt|libgcc_s|libstdc\+\+|libasound|ld-linux-x86-64)\.so(\.[0-9]+)*$'
         while IFS= read -r lib; do
             [[ -z "$lib" ]] && continue
             if [[ ! "$lib" =~ $allowed ]]; then
@@ -600,8 +634,8 @@ case "$platform" in
         fi
 
         exports="$(nm -D --defined-only "$target")"
-        if grep -Eq ' va[A-Z]' <<< "$exports"; then
-            echo "::error::libmpv.so.2 exports libva symbols, which would shadow the system libva" >&2
+        if grep -Eq ' (va[A-Z]|p_|pa_|pw_)' <<< "$exports"; then
+            echo "::error::libmpv.so.2 exports shim symbols, which would shadow the system libraries" >&2
             exit 1
         fi
         for sym in mpv_client_api_version mpv_create mpv_initialize mpv_render_context_create mpv_stream_cb_add_ro; do
